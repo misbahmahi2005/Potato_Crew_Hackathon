@@ -68,11 +68,11 @@ Python 3.12, FastAPI, Uvicorn, Google GenAI SDK, httpx (tests), Docker, Render.
 * **Claude Code** (AI coding assistant, Claude Opus 5.5) — helped write and test this code.
 * The code can optionally use Claude (Anthropic API) instead of Gemini; it is not used in the deployment.
 
-## Assumptions (where the problem statement is silent)
+## Clarifications applied (from the organizers)
 
-* When several rules match, the most severe decision wins (DECLINE > HOLD > APPROVE), and the reason
-  codes are the matched rules' reasons in evaluation order, without duplicates.
-* A duplicate is detected on everything except `received_at`, which is network metadata.
+* When several rules match, the strictest decision wins (DECLINE > HOLD > APPROVE), and
+  `reason_codes` come only from the matched rules whose decision is that winning decision.
+* A duplicate has the same `session_id`, `seq` and payload; only `received_at` may differ.
 
 ## Credits
 

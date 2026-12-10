@@ -29,6 +29,8 @@ compiler._cache["T-HOLD"] = {"when": {"all": [{"fact": "event.amount", "op": "gt
                              "then": {"decision": "HOLD", "reason": "SOCIAL_ENGINEERING_SCAM", "freeze": False}, "stop": False}
 compiler._cache["T-FRAUDPAYEE"] = {"when": {"fact": "counterparty.confirmed_fraud", "op": "eq", "value": True},
                                    "then": {"decision": "DECLINE", "reason": "MULE_ACTIVITY", "freeze": True}, "stop": True}
+compiler._cache["T-APPROVE-REASON"] = {"when": {"fact": "event.amount", "op": "gte", "value": 5000},
+                                       "then": {"decision": "APPROVE", "reason": "DORMANT_REACTIVATION", "freeze": False}, "stop": False}
 compiler._cache["T-DISABLED"] = {"when": {"fact": "f.card_30m", "op": "gte", "value": 0},
                                  "then": {"decision": "DECLINE", "reason": "CARD_TESTING", "freeze": False}, "stop": False}
 
@@ -61,6 +63,7 @@ async def main():
             "rules": {"version": "R", "default": {"decision": "APPROVE", "reason": "NONE"},
                       "rules": [{"id": "R2", "priority": 5, "enabled": True, "text": "T-FRAUDPAYEE"},
                                 {"id": "R1", "priority": 10, "enabled": True, "text": "T-HOLD"},
+                                {"id": "R3", "priority": 3, "enabled": True, "text": "T-APPROVE-REASON"},
                                 {"id": "R0", "priority": 1, "enabled": False, "text": "T-DISABLED"}]}})
 
         # validation before session exists
@@ -106,7 +109,7 @@ async def main():
         s3_, b3_ = await r3
         check("ooo seq2 approve", b2_["decision"] == "APPROVE" and b2_["balance_after"] == 19000, b2_)
         check("ooo seq3 hold", b3_["decision"] == "HOLD" and b3_["balance_after"] == 13000
-              and b3_["reason_codes"] == ["SOCIAL_ENGINEERING_SCAM"] and b3_["matched_rules"] == ["R1"], b3_)
+              and b3_["reason_codes"] == ["SOCIAL_ENGINEERING_SCAM"] and b3_["matched_rules"] == ["R3", "R1"], b3_)
         check("facts: disabled rule facts absent", "f.card_30m" not in b3_["facts"] and b3_["facts"].get("f.out_count_10m") == 1
               and b3_["facts"].get("counterparty.confirmed_fraud") is False, b3_["facts"])
         # duplicate of seq 3 returns the same, mismatch -> 409
@@ -118,7 +121,7 @@ async def main():
         # seq 4: second HOLD in same hour -> capacity exceeded -> APPROVE
         s, b = await post(transfer(sid, 4, 4, 5000))
         check("hold capacity exceeded", b["decision"] == "APPROVE" and b["reason_codes"] == ["HOLD_CAPACITY_EXCEEDED"]
-              and b["matched_rules"] == ["R1"] and b["balance_after"] == 8000, b)
+              and b["matched_rules"] == ["R3", "R1"] and b["balance_after"] == 8000, b)
         # A-2 got the internal credit: 1000 + 1000
         s, b = await post(ev(sid, 5, "SALARY_CREDIT", 5, customer=CUST2, account_id="A-2", amount=500, source="X"))
         check("salary credit + internal credit", b["decision"] == "APPROVE" and b["balance_after"] == 2500, b)

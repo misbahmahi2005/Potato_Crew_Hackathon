@@ -200,7 +200,10 @@ class Session:
         if matched:
             decision = max((r["then"]["decision"] for r in matched), key=SEVERITY.__getitem__)
             reasons = []
+            # organizers' clarification: only rules whose decision is the winning decision give reasons
             for r in matched:
+                if r["then"]["decision"] != decision:
+                    continue
                 rc = r["then"]["reason"]
                 if rc != "NONE" and rc not in reasons:
                     reasons.append(rc)
