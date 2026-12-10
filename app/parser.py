@@ -147,7 +147,7 @@ def _cond(s: str, quotes):
     if m:
         return {"not": _cond(m.group(1), quotes)}
 
-    m = re.match(r"^(?:(all|any(?:\s+one)?)\s+of\s+(?:these|the\s+following)(?:\s+\w+)?|(\w+)\s+things(?:\s+(?:come\s+together|are\s+true|hold|all\s+hold))?)\s*:\s*(.*)$", s, flags=re.I)
+    m = re.match(r"^(?:(all|any(?:\s+one)?)\s+of\s+(?:these|the\s+following)(?:\s+\w+){0,3}|(\w+)\s+things(?:\s+(?:come\s+together|are\s+true|hold|all\s+hold))?)\s*:\s*(.*)$", s, flags=re.I)
     if m:
         kind = "any" if (m.group(1) or "").lower().startswith("any") else "all"
         body = m.group(3)
@@ -390,7 +390,7 @@ def _fact(low: str):
         return "event.amount"
     if "type" in low or "kind of event" in low or re.search(r"\bit'?s\s+an?\s+|\bis\s+an?\s+", low):
         return "event.type"
-    raise ParseError("unknown fact: " + low)
+    return "undefined." + re.sub(r"[^a-z0-9]+", "_", low).strip("_")[:60]
 
 
 BOOL_FACTS = {"counterparty.is_new", "counterparty.confirmed_fraud", "txn.geo_is_home", "event.success"}

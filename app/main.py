@@ -11,10 +11,22 @@ import logging
 import os
 import time
 
-from fastapi import FastAPI, Request
+def _load_dotenv(path=os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".env")):
+    """Local development only: read KEY=VALUE lines without overriding real env vars."""
+    if os.path.exists(path):
+        for line in open(path, encoding="utf-8"):
+            line = line.strip()
+            if line and not line.startswith("#") and "=" in line:
+                k, v = line.split("=", 1)
+                os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
+
+
+_load_dotenv()
+
+from fastapi import FastAPI, Request  # noqa: E402
 from fastapi.responses import JSONResponse, Response
 
-from . import compiler
+from . import compiler  # noqa: E402
 from .keywords import IN_TYPES, OUT_TYPES
 from .session import Session
 from .validation import ApiError, validate_body, validate_envelope

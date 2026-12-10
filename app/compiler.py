@@ -114,7 +114,7 @@ def _canon(rule: dict) -> str:
     return json.dumps(rule, sort_keys=True, ensure_ascii=False)
 
 
-async def _llm_compile(text: str) -> dict | None:
+async def _llm_compile(text: str, parsed: dict | None = None) -> dict | None:
     tasks = [asyncio.create_task(_llm_once(text)) for _ in range(max(1, VOTES))]
     results = []
     try:
@@ -131,6 +131,8 @@ async def _llm_compile(text: str) -> dict | None:
     if not results:
         return None
     counts = Counter(_canon(r) for r in results)
+    if parsed is not None and _canon(parsed) in counts:
+        counts[_canon(parsed)] += 1  # the deterministic parser breaks ties
     best, n = counts.most_common(1)[0]
     if len(counts) > 1:
         log.warning("llm samples disagree (%d variants) for: %s", len(counts), text)
@@ -153,7 +155,7 @@ async def compile_text(text: str) -> dict:
             log.info("parser could not read rule (%s): %s", e, text)
         if llm_available():
             try:
-                result = await _llm_compile(text)
+                result = await _llm_compile(text, parsed)
             except Exception as e:
                 log.warning("llm compile failed: %r", e)
         if result is not None and parsed is not None and _canon(result) != _canon(parsed):
