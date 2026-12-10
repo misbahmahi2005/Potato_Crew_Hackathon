@@ -24,14 +24,26 @@ from . import parser as en_parser
 
 log = logging.getLogger("nightwatch.compiler")
 
-MODEL = os.environ.get("NW_MODEL", "claude-opus-5-5")
+# Provider: Anthropic if ANTHROPIC_API_KEY is set, else Google Gemini if GEMINI_API_KEY is set.
+PROVIDER = os.environ.get("NW_PROVIDER") or ("anthropic" if os.environ.get("ANTHROPIC_API_KEY") else
+                                             "gemini" if (os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")) else "none")
+if PROVIDER == "gemini":
+    # tried in order; later models are used when an earlier one is overloaded / unavailable
+    GEMINI_MODELS = os.environ.get("NW_GEMINI_MODELS", "gemini-3.5-flash,gemini-3.5-flash-lite,gemini-3.6-flash").split(",")
+    MODEL = GEMINI_MODELS[0]
+else:
+    GEMINI_MODELS = []
+    MODEL = os.environ.get("NW_MODEL", "claude-opus-5-5")
 EFFORT = os.environ.get("NW_EFFORT", "low")
-VOTES = int(os.environ.get("NW_VOTES", "3"))
+VOTES = int(os.environ.get("NW_VOTES", "1" if PROVIDER == "gemini" else "3"))
+FALLBACK_TTL = 45.0  # parser-only results are retried with the LLM after this many seconds
 LLM_TIMEOUT = float(os.environ.get("NW_LLM_TIMEOUT", "5.0"))
 USE_LLM = os.environ.get("NW_USE_LLM", "1") != "0"
 
 _client = None
 _cache: dict[str, dict] = {}
+_fallback_until: dict[str, float] = {}  # text -> monotonic time until a parser-only result is reused
+_refining: set[str] = set()
 _inflight: dict[str, asyncio.Future] = {}
 
 
@@ -48,7 +60,19 @@ def _get_client():
 
 
 def llm_available() -> bool:
-    return USE_LLM and bool(os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_AUTH_TOKEN"))
+    return USE_LLM and PROVIDER in ("anthropic", "gemini")
+
+
+_gclient = None
+
+
+def _get_gemini():
+    global _gclient
+    if _gclient is None:
+        from google import genai
+        key = os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
+        _gclient = genai.Client(api_key=key)
+    return _gclient
 
 
 # ------------------------------------------------------------ validation
@@ -95,7 +119,34 @@ def _extract_json(text: str):
 
 # ------------------------------------------------------------ LLM
 
+async def _gemini_once(text: str) -> dict:
+    from google.genai import types
+    client = _get_gemini()
+    last = None
+    for model in GEMINI_MODELS:
+        try:
+            resp = await client.aio.models.generate_content(
+                model=model.strip(),
+                contents=f"Text: {json.dumps(text, ensure_ascii=False)}\nOutput:",
+                config=types.GenerateContentConfig(
+                    system_instruction=SYSTEM_PROMPT,
+                    temperature=0,
+                    response_mime_type="application/json",
+                    thinking_config=types.ThinkingConfig(thinking_level=EFFORT) if "lite" not in model else None,
+                ),
+            )
+            return validate_compiled(_extract_json(resp.text or ""))
+        except CompileError:
+            raise
+        except Exception as e:  # overloaded / unavailable model -> try the next one
+            last = e
+            log.warning("gemini %s failed: %s", model, str(e)[:200])
+    raise CompileError(f"all gemini models failed: {last}")
+
+
 async def _llm_once(text: str) -> dict:
+    if PROVIDER == "gemini":
+        return await _gemini_once(text)
     client = _get_client()
     resp = await client.messages.create(
         model=MODEL,
@@ -139,8 +190,31 @@ async def _llm_compile(text: str, parsed: dict | None = None) -> dict | None:
     return json.loads(best)
 
 
+async def _refine_later(text: str, parsed):
+    """The LLM was unavailable (e.g. free-tier rate limit): retry in the background so that
+    later nights get the LLM translation. Decisions already made are never changed."""
+    if text in _refining:
+        return
+    _refining.add(text)
+    try:
+        for delay in (20, 40, 60, 120, 240):
+            await asyncio.sleep(delay)
+            try:
+                res = await _llm_compile(text, parsed)
+            except Exception:
+                res = None
+            if res is not None:
+                _cache[text] = res
+                _fallback_until.pop(text, None)
+                log.info("background LLM compile succeeded for: %s", text[:80])
+                return
+    finally:
+        _refining.discard(text)
+
+
 async def compile_text(text: str) -> dict:
-    if text in _cache:
+    import time as _t
+    if text in _cache and _t.monotonic() < _fallback_until.get(text, float("inf")):
         return _cache[text]
     if text in _inflight:
         return await asyncio.shield(_inflight[text])
@@ -160,11 +234,22 @@ async def compile_text(text: str) -> dict:
                 log.warning("llm compile failed: %r", e)
         if result is not None and parsed is not None and _canon(result) != _canon(parsed):
             log.warning("parser and llm differ for %s\n llm=%s\n parser=%s", text, _canon(result), _canon(parsed))
+        fallback = False
         if result is None:
-            result = parsed
+            if text in _cache:  # an earlier (parser) result: keep using it, stay consistent
+                result = _cache[text]
+                fallback = True
+            else:
+                result = parsed
+                fallback = llm_available()
         if result is None:
             raise CompileError("could not compile: " + text)
         _cache[text] = result
+        if fallback:
+            _fallback_until[text] = _t.monotonic() + FALLBACK_TTL
+            asyncio.get_running_loop().create_task(_refine_later(text, parsed))
+        else:
+            _fallback_until.pop(text, None)
         fut.set_result(result)
         return result
     except BaseException as e:

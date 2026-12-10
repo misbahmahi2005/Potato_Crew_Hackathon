@@ -6,11 +6,5 @@ services:
     healthCheckPath: /health
     autoDeploy: false
     envVars:
-      - key: ANTHROPIC_API_KEY
+      - key: GEMINI_API_KEY
         sync: false
-      - key: NW_MODEL
-        value: claude-opus-5-5
-      - key: NW_EFFORT
-        value: low
-      - key: NW_VOTES
-        value: "3"
