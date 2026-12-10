@@ -68,7 +68,7 @@ Tests:
 
 Docker web service from this repo (`render.yaml`, `Dockerfile`), **one instance, one worker** (state is
 in memory). Environment: `ANTHROPIC_API_KEY` (secret), optional `NW_MODEL` (default `claude-opus-5-5`),
-`NW_EFFORT` (default `low`), `NW_VOTES` (default `3`), `NW_LLM_TIMEOUT` (seconds, default `6`).
+`NW_EFFORT` (default `low`), `NW_VOTES` (default `3`), `NW_LLM_TIMEOUT` (seconds, default `5`).
 
 ## Tech stack
 

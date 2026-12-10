@@ -27,7 +27,7 @@ log = logging.getLogger("nightwatch.compiler")
 MODEL = os.environ.get("NW_MODEL", "claude-opus-5-5")
 EFFORT = os.environ.get("NW_EFFORT", "low")
 VOTES = int(os.environ.get("NW_VOTES", "3"))
-LLM_TIMEOUT = float(os.environ.get("NW_LLM_TIMEOUT", "6.0"))
+LLM_TIMEOUT = float(os.environ.get("NW_LLM_TIMEOUT", "5.0"))
 USE_LLM = os.environ.get("NW_USE_LLM", "1") != "0"
 
 _client = None
