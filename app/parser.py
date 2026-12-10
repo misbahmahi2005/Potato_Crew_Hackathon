@@ -88,6 +88,7 @@ def _protect(text: str):
     text = re.sub(r"\bor\s+less\b", "ORLESS", text, flags=re.I)
     text = re.sub(r"\bmissing\s+or\s+null\b", "MISSINGORNULL", text, flags=re.I)
     text = re.sub(r"\bboth\s+ends\b", "BOTHENDS", text, flags=re.I)
+    text = re.sub(r"\bcity\s+or\s+district\b", "city_or_district", text, flags=re.I)
     return re.sub(r"\s+", " ", text).strip(), quotes
 
 
@@ -113,15 +114,14 @@ def _split_top(s: str, word: str, commas: bool = False):
             parts.append("".join(cur))
             cur = []
             continue
-        if lw == word:
-            if pending and pending[-1] == word:
-                pending.pop()
-                cur.append(tok)
-                continue
-            if not pending:
-                parts.append("".join(cur))
-                cur = []
-                continue
+        if lw in ("and", "or") and pending and pending[-1] == lw:
+            pending.pop()  # the "or" of an "either", the "and" of a "both"
+            cur.append(tok)
+            continue
+        if lw == word and not pending:
+            parts.append("".join(cur))
+            cur = []
+            continue
         cur.append(tok)
     parts.append("".join(cur))
     return [p for p in (_clean(x) for x in parts) if p]
@@ -218,7 +218,8 @@ def _window(low):
 def _feature(low: str):
     """Return feature keyword (or undefined.*) for a history phrase, else None."""
     w = _window(low)
-    inc = bool(re.search(r"(including|counting|plus)\s+(this|the current)|this one (also |too )?counts?|as well as this one|this one included", low))
+    excl = bool(re.search(r"(not|without)\s+(counting|including)\s+(this|the current)|excluding\s+(this|the current)|this one (does not|doesn't) count|not this one", low))
+    inc = not excl and bool(re.search(r"(including|counting|plus)\s+(this|the current)|this one (also |too )?counts?|as well as this one|this one included|this one too", low))
     same_device = "same device" in low or "this device" in low or "that device" in low
     outgoing = "outgoing payment" in low or ("transfers, mfs cash-outs, card payments" in low)
 
@@ -312,7 +313,7 @@ def _fact(low: str):
         return "counterparty.confirmed_fraud"
     if "first paid" in low and "days" in low:
         return "counterparty.first_seen_days"
-    if "never paid" in low or "new payee" in low or "not paid before" in low:
+    if "never paid" in low or "new payee" in low or "not paid before" in low or re.search(r"payee\b.*\b(is|was)\s+new\b|\bnew to (them|the customer|this customer)", low):
         return "counterparty.is_new"
     if "percent" in low or "%" in low or "percentage" in low:
         return "txn.amount_pct_of_monthly_avg"
@@ -322,7 +323,7 @@ def _fact(low: str):
         return "account.balance"
     if "hour" in low:
         return "txn.hour"
-    if ("usual" in low or "home" in low) and re.search(r"(made|happen|place|where|geo|city|district)", low) and re.search(r"(whether|is the same|matches|is exactly|equal)", low) and "usual city or district is" not in low:
+    if ("usual" in low or "home" in low) and re.search(r"\b(made|happened|place|where)\b", low) and not re.search(r"qq\d+qq", low):
         return "txn.geo_is_home"
     if "age band" in low or re.search(r"\baged\b", low):
         return "event.customer.age_band"
@@ -476,6 +477,10 @@ def _leaf(s: str, quotes):
         (r"less\s+than\s+" + NUM, "lt"),
         (r"fewer\s+than\s+" + NUM, "lt"),
     ]
+    if typed is None and fact == "event.customer.age_band":
+        ev = _enum_value(fact, low)
+        if ev:
+            return {"fact": fact, "op": "neq" if neg else "eq", "value": ev[0]}
     if typed is None:
         for p, op in pats:
             m = re.search(p, tl, flags=re.I)

@@ -29,7 +29,7 @@ PROVIDER = os.environ.get("NW_PROVIDER") or ("anthropic" if os.environ.get("ANTH
                                              "gemini" if (os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")) else "none")
 if PROVIDER == "gemini":
     # tried in order; later models are used when an earlier one is overloaded / unavailable
-    GEMINI_MODELS = os.environ.get("NW_GEMINI_MODELS", "gemini-3.5-flash,gemini-3.5-flash-lite,gemini-3.6-flash").split(",")
+    GEMINI_MODELS = os.environ.get("NW_GEMINI_MODELS", "gemini-3.5-flash,gemini-3.6-flash,gemini-3.5-flash-lite,gemini-3.7-flash,gemini-3.1-flash-lite").split(",")
     MODEL = GEMINI_MODELS[0]
 else:
     GEMINI_MODELS = []
@@ -44,6 +44,7 @@ _client = None
 _cache: dict[str, dict] = {}
 _fallback_until: dict[str, float] = {}  # text -> monotonic time until a parser-only result is reused
 _refining: set[str] = set()
+_model_blocked_until: dict[str, float] = {}  # gemini model -> monotonic time it may be used again
 _inflight: dict[str, asyncio.Future] = {}
 
 
@@ -122,10 +123,13 @@ def _extract_json(text: str):
 async def _gemini_once(text: str) -> dict:
     from google.genai import types
     client = _get_gemini()
+    import time as _t
     last = None
     for model in GEMINI_MODELS:
+        if _t.monotonic() < _model_blocked_until.get(model, 0):
+            continue  # rate-limited recently: don't waste the request budget on it
         try:
-            resp = await client.aio.models.generate_content(
+            resp = await asyncio.wait_for(client.aio.models.generate_content(
                 model=model.strip(),
                 contents=f"Text: {json.dumps(text, ensure_ascii=False)}\nOutput:",
                 config=types.GenerateContentConfig(
@@ -134,13 +138,19 @@ async def _gemini_once(text: str) -> dict:
                     response_mime_type="application/json",
                     thinking_config=types.ThinkingConfig(thinking_level=EFFORT) if "lite" not in model else None,
                 ),
-            )
+            ), timeout=3.0)
             return validate_compiled(_extract_json(resp.text or ""))
         except CompileError:
             raise
         except Exception as e:  # overloaded / unavailable model -> try the next one
             last = e
-            log.warning("gemini %s failed: %s", model, str(e)[:200])
+            msg = str(e)
+            if "429" in msg or "RESOURCE_EXHAUSTED" in msg:
+                m = re.search(r"retry in ([0-9.]+)s", msg)
+                _model_blocked_until[model] = _t.monotonic() + (float(m.group(1)) if m else 30.0)
+            elif "404" in msg or "NOT_FOUND" in msg:
+                _model_blocked_until[model] = _t.monotonic() + 3600.0
+            log.warning("gemini %s failed: %s", model, msg[:160])
     raise CompileError(f"all gemini models failed: {last}")
 
 
@@ -197,7 +207,7 @@ async def _refine_later(text: str, parsed):
         return
     _refining.add(text)
     try:
-        for delay in (20, 40, 60, 120, 240):
+        for delay in (60, 180):  # few retries: keep the free quota for live compiles
             await asyncio.sleep(delay)
             try:
                 res = await _llm_compile(text, parsed)

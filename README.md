@@ -30,7 +30,7 @@ HTTP ─► validation (400s) ─► session (per session_id)
 
 * **Rule compiler (AI core)** — `app/compiler.py`, `app/prompt.py`. Each enabled rule text is sent to an
   LLM with the full keyword table and the desk's speaking conventions: **Google Gemini** (`gemini-3.5-flash`,
-  falling back to `gemini-3.5-flash-lite` / `gemini-3.6-flash` when a model is overloaded or rate-limited)
+  falling back through `gemini-3.6-flash`, `gemini-3.5-flash-lite`, `gemini-3.7-flash`, `gemini-3.1-flash-lite` when a model is overloaded or rate-limited; rate-limited models are skipped until their quota resets)
   when `GEMINI_API_KEY` is set, or **Claude** (`claude-opus-5-5`, 3 majority-voted samples) when
   `ANTHROPIC_API_KEY` is set. The deterministic parser casts a tie-breaking vote.
   Output is validated against the rule grammar (operators, decisions, reasons). Compiled rules are cached
@@ -63,7 +63,8 @@ Tests:
 .venv/bin/python tests/test_scenarios.py     # ordering, gaps, duplicates, ledger, holds, verdicts, validation
 .venv/bin/python tests/seed_night0.py        # Night 0 with the official compiled rules
 .venv/bin/python tests/rule_cases.py parser  # English → rule translation (parser)
-.venv/bin/python tests/rule_cases.py llm     # English → rule translation (Claude)
+.venv/bin/python tests/rule_cases.py llm     # English → rule translation (LLM)
+.venv/bin/python tests/rule_cases2.py        # more desk wordings (parser)
 ```
 
 ## Deploy (Render)
