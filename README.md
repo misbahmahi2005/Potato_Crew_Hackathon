@@ -2,6 +2,10 @@
 
 Team **Potato Crew** · BYTE CITY AI Hackathon (RUET CSE Fest 2K27) · Mission 01
 
+**Team:** Misbahur Rahman Mahi ([@misbahmahi2005](https://github.com/misbahmahi2005)) ·
+Md. Mohibul Islam Shuvo ([@m-i-shuvo](https://github.com/m-i-shuvo)) ·
+Md. Safuan Islam ([@safuan36](https://github.com/safuan36))
+
 **Live:** https://potato-crew.onrender.com
 
 Night Watch receives every event of a simulated banking night, puts the events back in order, keeps
